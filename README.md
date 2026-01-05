@@ -81,3 +81,16 @@ uv run python tests/test_docker_e2e.py
 docker build -t social-lens .
 docker run -p 8501:8501 social-lens
 ```
+
+### 5. Streamlit Community Cloud 배포
+이 프로젝트는 Streamlit Cloud에 최적화되어 있습니다. 다음 절차를 따르세요.
+
+1. GitHub 저장소에 코드를 푸시합니다.
+   - **주의**: `models/` 폴더 내의 `.xml` 및 `.onnx` 파일이 함께 커밋되었는지 확인하세요.
+2. Streamlit Cloud에 접속하여 'New app'을 클릭합니다.
+3. 저장소와 브랜치를 선택하고, 메인 파일 경로에 `app.py`를 입력합니다.
+4. **Advanced settings**에서 `OPENAI_API_KEY`를 Secrets에 추가합니다.
+   ```toml
+   OPENAI_API_KEY = "sk-..."
+   ```
+5. 'Deploy'를 클릭합니다. (필요한 라이브러리는 `requirements.txt`를 통해 자동 설치됩니다)
