@@ -1,8 +1,10 @@
+import os
 from fastapi.testclient import TestClient
 
 from api.main import app
 
-client = TestClient(app)
+API_KEY = os.getenv("API_KEY", "test-key")
+client = TestClient(app, headers={"X-API-Key": API_KEY})
 
 
 def test_health_ok():

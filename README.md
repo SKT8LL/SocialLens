@@ -16,6 +16,7 @@
 - **Web Speech API**: 브라우저 내장 합성으로 즉시 재생, gTTS 불필요.
 - **프라이버시**: 프레임 메모리 삭제, 히스토리 5턴 제한, Reset으로 세션 초기화, PII(이메일/전화/주민번호) 마스킹.
 - **FastAPI 백엔드**: `/health`, `/analyze` 엔드포인트로 동일한 reasoning 모듈을 활용.
+- **모바일용 API**: `/v1/analyze-image` (multipart image+text, API Key 헤더)로 앱 클라이언트 연동.
 
 ## 구조
 ```
@@ -69,9 +70,16 @@ social-lens/
 - 요청 3: 8모듈 구현 + 80+ 테스트 + examples/deploy/CI 등 전체 패키지 완성.
 
 ## 주의
-- API 키는 환경변수 `OPENAI_API_KEY`로 주입 (`.env.example` 참고). `MOCK_MODE=true`로 키 없이도 동작 확인 가능.
+- LLM 키/설정: `LLM_API_KEY`, `LLM_PROVIDER`(기본 openai), `LLM_BASE_URL`, `LLM_MODEL` (A.X 전환 시 env만 교체).
+- API 보안: 서버 호출 시 `API_KEY`를 `X-API-Key` 또는 `Authorization: Bearer ...` 헤더로 전달.
+- ONNX provider: `ONNX_PROVIDERS`로 우선순위 설정(예: `SapeonExecutionProvider,CPUExecutionProvider`), 실패 시 CPU 폴백.
+- `MOCK_MODE=true`로 키 없이도 동작 확인 가능.
 - onnxruntime + OpenCV 모델(haar/FER+) 로드가 필요하므로 `scripts/download_models.py` 실행 또는 models/ 사전 배포 권장.
 - UI는 모바일 폭 500px 기준, 버튼 높이 48px 이상으로 접근성을 기본 확보.
+- FastAPI 서버 실행 예: `uv run uvicorn api.main:app --host 0.0.0.0 --port 8000`
+  - iOS 시뮬레이터: `http://localhost:8000`
+  - 실기기(동일 Wi-Fi): `http://<맥북_LAN_IP>:8000`
+  - 앱 호출 시 `/v1/analyze-image` + `X-API-Key` 헤더 사용
 
 ## 테스트 및 검증 방법
 
@@ -113,8 +121,8 @@ docker run -p 8501:8501 social-lens
    - **주의**: `models/` 폴더 내의 `.xml` 및 `.onnx` 파일이 함께 커밋되었는지 확인하세요.
 2. Streamlit Cloud에 접속하여 'New app'을 클릭합니다.
 3. 저장소와 브랜치를 선택하고, 메인 파일 경로에 `app.py`를 입력합니다.
-4. **Advanced settings**에서 `OPENAI_API_KEY`를 Secrets에 추가합니다.
+4. **Advanced settings**에서 `LLM_API_KEY`를 Secrets에 추가합니다.
    ```toml
-   OPENAI_API_KEY = "sk-..."
+   LLM_API_KEY = "sk-..."
    ```
 5. 'Deploy'를 클릭합니다. (필요한 라이브러리는 `requirements.txt`를 통해 자동 설치됩니다)

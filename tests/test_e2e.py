@@ -26,7 +26,7 @@ def test_vision_to_reasoning_flow():
     history = []
     
     # 2. Mock Settings to bypass OpenAI or use Mock Response
-    settings = Settings(OPENAI_API_KEY="sk-fake", debug=True)
+    settings = Settings(LLM_API_KEY="sk-fake", debug=True)
     
     # 3. Patch OpenAI to avoid real API calls
     with patch("core.reasoning.OpenAI") as MockOpenAI:

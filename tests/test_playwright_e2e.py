@@ -1,6 +1,9 @@
 
 import re
+import pytest
 from playwright.sync_api import Page, expect
+
+pytestmark = pytest.mark.usefixtures("ensure_ui_alive")
 
 def test_app_title(page: Page, base_url: str):
     page.goto(base_url)

@@ -80,9 +80,15 @@ class VisionSystem:
         # Load ONNX Emotion Model
         if os.path.exists(EMOTION_MODEL_PATH):
             try:
-                self._ort_session = ort.InferenceSession(EMOTION_MODEL_PATH)
+                env_providers = os.getenv("ONNX_PROVIDERS", "CPUExecutionProvider")
+                providers = [p.strip() for p in env_providers.split(",") if p.strip()]
+                self._ort_session = ort.InferenceSession(EMOTION_MODEL_PATH, providers=providers)
             except Exception as e:
-                print(f"Failed to load ONNX model: {e}")
+                print(f"Failed to load ONNX model with providers {env_providers}: {e}")
+                try:
+                    self._ort_session = ort.InferenceSession(EMOTION_MODEL_PATH, providers=["CPUExecutionProvider"])
+                except Exception as final_err:
+                    print(f"Failed to load ONNX model with CPU fallback: {final_err}")
 
     @property
     def is_ready(self) -> bool:

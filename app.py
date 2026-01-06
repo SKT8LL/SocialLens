@@ -197,7 +197,7 @@ def main() -> None:
     cols = st.columns(2)
     if cols[0].button("Reset", use_container_width=True):
         reset_session_state()
-        st.experimental_rerun()
+        st.rerun()
     if cols[1].button("히스토리 보기", use_container_width=True):
         st.json(st.session_state.get("history", []))
 

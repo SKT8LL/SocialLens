@@ -15,9 +15,12 @@ dependencies = [
     "pydantic>=2.5.0",
     "pydantic-settings>=2.1.0",
     "onnxruntime>=1.14.0",
+    "python-multipart>=0.0.21",
+    "python-dotenv>=1.0.1",
     "playwright>=1.40.0",
     "pytest-playwright>=0.4.0",
 ]
+
 
 [tool.uv]
 managed = true

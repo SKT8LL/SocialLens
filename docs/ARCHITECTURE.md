@@ -40,7 +40,15 @@ graph TD
 - **ChromaDB**: 사용자의 과거 대화 패턴 및 선호 코칭 스타일 저장.
 - **Sentence-Transformers**: 문장 유사도 기반 검색.
 
-## 4. 배포 아키텍처 (Deployment)
+## 4. SKT Ecosystem Integration
+본 프로젝트는 SKT의 기술 생태계와 밀접하게 연동될 수 있도록 설계되었습니다.
+
+- **API Portal**: [SK Open API (openapi.sk.com)](https://openapi.sk.com/)를 통해 App Key를 획득합니다.
+- **LLM Engine**: `GPT-4o`를 `A.X 4.0` 모델로 교체하여 한국어 맥락 이해도를 높입니다.
+- **HW Acceleration**: `SAPEON X220` 및 `5G MEC`를 통해 실시간 멀티모달 추론 지연시간을 단축합니다.
+- **Social Value**: `CareVia`와 연계하여 발달장애인 지원 전문성을 강화합니다.
+
+## 5. 배포 아키텍처 (Deployment)
 - **On-device (Mobile/Edge)**: ONNX Runtime을 사용한 저지연 추론.
 - **SKT 5G MEC**: SAPEON X220 가속기를 활용한 초저지연 기술 실증.
 - **Cloud Optional**: 고사양 LLM 추론이 필요한 경우 선택적 활용.

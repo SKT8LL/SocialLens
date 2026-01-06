@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from typing import Any, Dict, List, Optional
 
-import streamlit as st
 from openai import OpenAI
 from pydantic import BaseModel, Field, ValidationError
 from pydantic_settings import BaseSettings
@@ -21,11 +21,27 @@ MAX_ADVICE_CHARS = 150
 
 
 class Settings(BaseSettings):
-    openai_api_key: Optional[str] = Field(default=None, alias="OPENAI_API_KEY")
+    llm_api_key: Optional[str] = Field(default=None, alias="LLM_API_KEY")
+    llm_provider: str = Field(default="openai", alias="LLM_PROVIDER")
+    llm_base_url: Optional[str] = Field(default=None, alias="LLM_BASE_URL")
+    llm_model: str = Field(default=OPENAI_MODEL, alias="LLM_MODEL")
     debug: bool = False
 
-    class Config:
-        extra = "ignore"
+    @property
+    def effective_api_key(self) -> Optional[str]:
+        return self.llm_api_key
+
+    @property
+    def effective_model(self) -> str:
+        return self.llm_model or OPENAI_MODEL
+
+    @property
+    def provider(self) -> str:
+        return (self.llm_provider or "openai").lower()
+
+    model_config = {
+        "extra": "ignore",
+    }
 
 
 def get_settings() -> Settings:
@@ -42,6 +58,40 @@ class AdviceResponse(BaseModel):
     notes: Optional[str] = None
     ask_back: Optional[str] = None
 
+    model_config = {
+        "extra": "ignore",
+    }
+
+
+class ReasoningProvider:
+    def can_run(self) -> bool:
+        raise NotImplementedError
+
+    def generate(self, messages: List[Dict[str, Any]]) -> Any:
+        raise NotImplementedError
+
+
+class OpenAIReasoningProvider(ReasoningProvider):
+    def __init__(self, settings: Settings):
+        self.settings = settings
+
+    def can_run(self) -> bool:
+        return OpenAI is not None and bool(self.settings.effective_api_key)
+
+    def generate(self, messages: List[Dict[str, Any]]) -> Any:
+        if not self.can_run():
+            raise RuntimeError("OpenAI provider unavailable: missing client or API key")
+
+        client = OpenAI(api_key=self.settings.effective_api_key, base_url=self.settings.llm_base_url or None)
+        return client.chat.completions.create(
+            model=self.settings.effective_model,
+            messages=messages,  # type: ignore[arg-type]
+            max_tokens=OPENAI_MAX_TOKENS,
+            temperature=OPENAI_TEMPERATURE,
+            top_p=OPENAI_TOP_P,
+            response_format={"type": "json_object"},
+        )
+
 
 def _mock_response(mismatch_label: str = "약간 불일치") -> AdviceResponse:
     return AdviceResponse(
@@ -51,6 +101,13 @@ def _mock_response(mismatch_label: str = "약간 불일치") -> AdviceResponse:
         notes="표정-말이 살짝 엇갈려 보여요.",
         ask_back="지금 기분이 괜찮으세요?"
     )
+
+
+def _select_provider(settings: Settings) -> ReasoningProvider:
+    provider = settings.provider
+    if provider in {"openai", "ax"}:
+        return OpenAIReasoningProvider(settings)
+    return OpenAIReasoningProvider(settings)
 
 
 def compute_mismatch_score(emotion: Optional[str], user_text: str) -> float:
@@ -92,9 +149,6 @@ def analyze_social_context(
 ) -> AdviceResponse:
     history = history[-5:]
     mismatch_score = compute_mismatch_score(emotion, user_text)
-    if OpenAI is None or not settings.openai_api_key:
-        label = interpret_mismatch_label(mismatch_score)
-        return _mock_response(mismatch_label=label)
 
     system_prompt = (
         "당신은 SKT 에이닷(A.) '사회 상황 코치'입니다. "
@@ -122,21 +176,18 @@ def analyze_social_context(
         },
     ]
 
-    client = OpenAI(api_key=settings.openai_api_key)
+    provider = _select_provider(settings)
+    if not provider.can_run():
+        label = interpret_mismatch_label(mismatch_score)
+        return _mock_response(mismatch_label=label)
+
     last_error = None
     for attempt in range(BACKOFF_MAX_RETRIES + 1):
         try:
-            resp = client.chat.completions.create(
-                model=OPENAI_MODEL,
-                messages=messages,  # type: ignore[arg-type]
-                max_tokens=OPENAI_MAX_TOKENS,
-                temperature=OPENAI_TEMPERATURE,
-                top_p=OPENAI_TOP_P,
-                response_format={"type": "json_object"},
-            )
+            resp = provider.generate(messages)
             content = resp.choices[0].message.content if resp and resp.choices else None
             if not content:
-                raise RuntimeError("Empty response from OpenAI")
+                raise RuntimeError("Empty response from LLM provider")
             parsed = json.loads(content)
             return AdviceResponse(
                 coaching_advice=str(parsed.get("coaching_advice", ""))[:MAX_ADVICE_CHARS],
@@ -145,21 +196,15 @@ def analyze_social_context(
                 notes=str(parsed.get("notes", "")) or None,
                 ask_back=(str(parsed.get("ask_back", "")) or None),
             )
-        except Exception as exc:  # pragma: no cover - defensive for runtime
+        except Exception as exc:
             last_error = exc
             if debug:
-                try:
-                    st.sidebar.error(f"[Reasoning Error] attempt={attempt} error={exc}")
-                except Exception:
-                    pass
+                logging.warning("[Reasoning Error] attempt=%s error=%s", attempt, exc)
             if attempt < BACKOFF_MAX_RETRIES:
                 _backoff_sleep(attempt)
                 continue
             return _mock_response(mismatch_label=interpret_mismatch_label(mismatch_score))
 
     if debug and last_error:
-        try:
-            st.sidebar.error(f"[Reasoning Error] fallback due to {last_error}")
-        except Exception:
-            pass
+        logging.warning("[Reasoning Error] fallback due to %s", last_error)
     return _mock_response(mismatch_label=interpret_mismatch_label(mismatch_score))
