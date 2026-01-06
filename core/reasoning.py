@@ -9,6 +9,8 @@ from openai import OpenAI
 from pydantic import BaseModel, Field, ValidationError
 from pydantic_settings import BaseSettings
 
+from utils.pii import redact_history, redact_pii
+
 OPENAI_MODEL = "gpt-4o"
 OPENAI_MAX_TOKENS = 200
 OPENAI_TEMPERATURE = 0.7
@@ -37,13 +39,17 @@ class AdviceResponse(BaseModel):
     coaching_advice: str
     sarcasm_score: float
     emotion_mismatch: str
+    notes: Optional[str] = None
+    ask_back: Optional[str] = None
 
 
-def _mock_response() -> AdviceResponse:
+def _mock_response(mismatch_label: str = "약간 불일치") -> AdviceResponse:
     return AdviceResponse(
         coaching_advice="상대방이 웃고 있는데 말 톤이 차가워 보여요. '혹시 뭔가 힘든 건 아니에요?'라고 물어보세요.",
         sarcasm_score=0.6,
-        emotion_mismatch="약간 불일치",
+        emotion_mismatch=mismatch_label,
+        notes="표정-말이 살짝 엇갈려 보여요.",
+        ask_back="지금 기분이 괜찮으세요?"
     )
 
 
@@ -64,6 +70,14 @@ def compute_mismatch_score(emotion: Optional[str], user_text: str) -> float:
     return min(score, 1.0)
 
 
+def interpret_mismatch_label(score: float) -> str:
+    if score >= 0.7:
+        return "심각한 불일치"
+    if score >= 0.3:
+        return "약간 불일치"
+    return "일치"
+
+
 def _backoff_sleep(attempt: int) -> None:
     delay = min(BACKOFF_BASE * (2 ** attempt), 4.0)
     time.sleep(delay)
@@ -76,17 +90,21 @@ def analyze_social_context(
     history: List[Dict[str, Any]],
     debug: bool = False,
 ) -> AdviceResponse:
-    if OpenAI is None or not settings.openai_api_key:
-        return _mock_response()
-
+    history = history[-5:]
     mismatch_score = compute_mismatch_score(emotion, user_text)
+    if OpenAI is None or not settings.openai_api_key:
+        label = interpret_mismatch_label(mismatch_score)
+        return _mock_response(mismatch_label=label)
 
     system_prompt = (
         "당신은 SKT 에이닷(A.) '사회 상황 코치'입니다. "
-        "표정(emotion)과 말(user_text), 최근 3턴의 히스토리를 참고해 1문장만 따뜻하게 조언하세요. "
-        "말투: 존대, 전문 용어 금지, 긍정적 리프레이밍, 감정 이모지 포함 (😊, 💭, 🎯 등). "
-        "output JSON keys: coaching_advice (<=150 chars), sarcasm_score (0~1), emotion_mismatch (일치/약간 불일치/심각한 불일치)."
+        "표정(emotion)과 말(user_text), 최근 3턴 히스토리를 참고해 한국어로 2~4문장 따뜻하게 조언하세요. "
+        "말투: 존대, 전문 용어 금지, 긍정적 리프레이밍, 의료·정신건강 진단 금지. 불확실하면 1문장으로 부드럽게 확인 질문을 추가하세요. "
+        "출력 JSON keys: coaching_advice(<=150자), sarcasm_score(0~1), emotion_mismatch(일치/약간 불일치/심각한 불일치), notes(불일치 해석 1줄), ask_back(질문 1줄 또는 빈 문자열)."
     )
+
+    redacted_text = redact_pii(user_text)
+    redacted_hist = redact_history(history[-3:])
 
     messages = [
         {"role": "system", "content": system_prompt},
@@ -95,8 +113,8 @@ def analyze_social_context(
             "content": json.dumps(
                 {
                     "emotion": emotion,
-                    "user_text": user_text,
-                    "history": history[-3:],
+                    "user_text": redacted_text,
+                    "history": redacted_hist,
                     "mismatch_score": mismatch_score,
                 },
                 ensure_ascii=False,
@@ -124,6 +142,8 @@ def analyze_social_context(
                 coaching_advice=str(parsed.get("coaching_advice", ""))[:MAX_ADVICE_CHARS],
                 sarcasm_score=float(parsed.get("sarcasm_score", 0.0)),
                 emotion_mismatch=str(parsed.get("emotion_mismatch", "일치")),
+                notes=str(parsed.get("notes", "")) or None,
+                ask_back=(str(parsed.get("ask_back", "")) or None),
             )
         except Exception as exc:  # pragma: no cover - defensive for runtime
             last_error = exc
@@ -135,11 +155,11 @@ def analyze_social_context(
             if attempt < BACKOFF_MAX_RETRIES:
                 _backoff_sleep(attempt)
                 continue
-            return _mock_response()
+            return _mock_response(mismatch_label=interpret_mismatch_label(mismatch_score))
 
     if debug and last_error:
         try:
             st.sidebar.error(f"[Reasoning Error] fallback due to {last_error}")
         except Exception:
             pass
-    return _mock_response()
+    return _mock_response(mismatch_label=interpret_mismatch_label(mismatch_score))

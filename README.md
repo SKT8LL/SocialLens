@@ -10,10 +10,11 @@
 
 ## 주요 특징
 - **Streamlit 스냅샷 플로우**: `st.camera_input`으로 단일 프레임만 전송해 렉 최소화.
-- **Vision 모듈**: OpenCV + DeepFace, `enforce_detection=False`로 얼굴 미감지 시 안전한 폴백.
-- **Reasoning 모듈**: GPT-4o 호출 + 지수 백오프, `OPENAI_API_KEY` 없으면 mock 응답으로 데모 가능.
+- **Vision 모듈**: OpenCV Haar + FER+ ONNX(`emotion-ferplus-8.onnx`), 상위 3개 감정 + 대표 감정 + 박스 주석(메모리 내 처리).
+- **Reasoning 모듈**: GPT-4o JSON 모드 + 지수 백오프, `OPENAI_API_KEY` 없으면 mock 응답(한국어 2~4문장, 부드러운 질문 포함)으로 데모 가능.
+- **Explainability**: `face_detected`, `top_emotions`, `primary_emotion`, `notes` 를 UI와 `/analyze` 응답에 노출.
 - **Web Speech API**: 브라우저 내장 합성으로 즉시 재생, gTTS 불필요.
-- **프라이버시**: 프레임 메모리 삭제, 히스토리 5턴 제한, Reset으로 세션 초기화.
+- **프라이버시**: 프레임 메모리 삭제, 히스토리 5턴 제한, Reset으로 세션 초기화, PII(이메일/전화/주민번호) 마스킹.
 - **FastAPI 백엔드**: `/health`, `/analyze` 엔드포인트로 동일한 reasoning 모듈을 활용.
 
 ## 구조
@@ -31,22 +32,45 @@ social-lens/
 ├── utils/
 │   ├── __init__.py
 │   ├── validators.py      # 텍스트 검증, 유해어 감지
+│   ├── pii.py             # 이메일/전화/주민번호 마스킹
 │   ├── errors.py          # 예외 스텁
 │   └── memory.py          # 세션/GC 정리
 ├── tests/
 │   ├── test_e2e.py        # End-to-End 통합 테스트
+│   ├── test_api_contract.py # FastAPI 계약 테스트
+│   ├── test_reasoning.py  # Reasoning mock/백오프 테스트
+│   ├── test_pii.py        # PII 마스킹 테스트
+│   ├── test_vision.py     # 비전 예외 처리 테스트
 │   └── test_docker_e2e.py # Docker 실행 테스트
 ├── scripts/
-│   └── download_models.py # 모델 사전 다운로드
+│   ├── download_models.py # 모델 사전 다운로드
+│   └── dev.sh             # install/app/api/test 헬퍼
+├── docs/
+│   └── ARCHITECTURE.md    # 데이터 플로우/엔드포인트/프라이버시
 ├── pyproject.toml         # uv 관리 의존성
 ├── uv.lock
-├── .env.example           # OPENAI_API_KEY 템플릿
+├── .env.example           # OPENAI_API_KEY 템플릿, MOCK_MODE 샘플
 └── social-lens-demo-prompt.md
 ```
 
+## 추가 문서
+- `docs/ARCHITECTURE.md`: 데이터 플로우, 엔드포인트 요약, 프라이버시/폴백 동작.
+
+## 진행 상황
+- Streamlit/FastAPI 하이브리드 데모 동작: 단일 스냅샷 기반 감정 추론 + 텍스트 불일치 판단.
+- Vision: Haar + FER+ ONNX로 상위 3개 감정/대표 감정/주석 반환, 모델 부재 시 명시적 에러와 폴백 메시지 제공.
+- Reasoning: GPT-4o JSON 모드 + 백오프, `OPENAI_API_KEY` 없으면 mock 응답으로 한국어 2~4문장 조언 제공.
+- 프라이버시/세션: PII 마스킹, 히스토리 5턴 제한, 프레임 메모리 정리(hooks) 포함.
+- 테스트: API 계약, E2E, PII/비전/리즌잉 단위 테스트 준비됨.
+
+## 다음 단계 (social-lens-request-roadmap.md 기반)
+- 요청 1: 20개 논문 자동 수집·추출·검증 파이프라인 작성(script 3종, `data/papers_database_final.json`).
+- 요청 2: 논문 결과 기반 아키텍처 설계 산출물 작성(`architecture_design.yaml`, `requirements`, `docs/ARCHITECTURE.md` 확장 등).
+- 요청 3: 8모듈 구현 + 80+ 테스트 + examples/deploy/CI 등 전체 패키지 완성.
+
 ## 주의
-- API 키는 환경변수 `OPENAI_API_KEY`로 주입.
-- DeepFace/TensorFlow, OpenCV는 초기 로드가 무거울 수 있으므로 데모 환경에서 사전 설치 권장.
+- API 키는 환경변수 `OPENAI_API_KEY`로 주입 (`.env.example` 참고). `MOCK_MODE=true`로 키 없이도 동작 확인 가능.
+- onnxruntime + OpenCV 모델(haar/FER+) 로드가 필요하므로 `scripts/download_models.py` 실행 또는 models/ 사전 배포 권장.
 - UI는 모바일 폭 500px 기준, 버튼 높이 48px 이상으로 접근성을 기본 확보.
 
 ## 테스트 및 검증 방법

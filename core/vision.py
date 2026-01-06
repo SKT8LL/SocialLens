@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import io
 import os
-from dataclasses import dataclass
-from typing import Any, Optional, Tuple, List
+from dataclasses import dataclass, field
+from typing import Any, Dict, Optional, Tuple, List
 
 import numpy as np
 import cv2
 import onnxruntime as ort
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from utils.memory import cleanup_frames
 
@@ -30,11 +30,35 @@ EMOTION_TABLE = {
 }
 
 @dataclass
+class EmotionScore:
+    label: str
+    score: float
+
+
+@dataclass
 class VisionResult:
     emotion: Optional[str]
     confidence: float
     face_detected: bool
     error: Optional[str] = None
+    top_emotions: List[EmotionScore] = field(default_factory=list)
+    primary_emotion: Optional[EmotionScore] = None
+    annotated_image: Optional[Image.Image] = None
+    notes: Optional[str] = None
+
+    def explain_dict(self) -> Dict[str, Any]:
+        return {
+            "top_emotions": [
+                {"label": item.label, "score": item.score} for item in self.top_emotions
+            ],
+            "primary_emotion": (
+                {"label": self.primary_emotion.label, "score": self.primary_emotion.score}
+                if self.primary_emotion
+                else None
+            ),
+            "face_detected": self.face_detected,
+            "notes": self.notes,
+        }
 
 
 class VisionSystem:
@@ -82,9 +106,9 @@ class VisionSystem:
         # Return the largest face
         return max(faces, key=lambda rect: rect[2] * rect[3])
 
-    def predict_emotion(self, face_roi: np.ndarray) -> Tuple[Optional[str], float]:
+    def predict_emotion(self, face_roi: np.ndarray) -> Tuple[Optional[str], float, List[EmotionScore]]:
         if not self.is_ready:
-            return None, 0.0
+            return None, 0.0, []
 
         try:
             # Preprocess for FER+ (64x64, grayscale)
@@ -105,14 +129,19 @@ class VisionSystem:
             exp_scores = np.exp(scores - np.max(scores))
             probs = exp_scores / exp_scores.sum()
             
-            pred_idx = np.argmax(probs)
-            confidence = float(probs[pred_idx])
-            emotion = EMOTION_TABLE.get(pred_idx, "neutral")
+            emotion_scores = [
+                EmotionScore(label=EMOTION_TABLE.get(int(idx), str(idx)), score=float(prob))
+                for idx, prob in enumerate(probs)
+            ]
+            emotion_scores.sort(key=lambda item: item.score, reverse=True)
+            primary = emotion_scores[0] if emotion_scores else None
+            confidence = primary.score if primary else 0.0
+            emotion = primary.label if primary else None
             
-            return emotion, confidence
+            return emotion, confidence, emotion_scores[:3]
         except Exception as e:
             print(f"Emotion prediction error: {e}")
-            return None, 0.0
+            return None, 0.0, []
 
 
 def _load_image_to_array(image_file: Any) -> Optional[np.ndarray]:
@@ -124,15 +153,37 @@ def _load_image_to_array(image_file: Any) -> Optional[np.ndarray]:
         return None
 
 
+def _annotate_frame(frame_array: np.ndarray, face_rect: Tuple[int, int, int, int], label: str) -> Image.Image:
+    pil_img = Image.fromarray(frame_array.copy())
+    draw = ImageDraw.Draw(pil_img)
+    x, y, w, h = face_rect
+    draw.rectangle([(x, y), (x + w, y + h)], outline="green", width=3)
+    text_y = y - 12 if y - 12 > 0 else y + 2
+    draw.text((x, text_y), label, fill="green")
+    return pil_img
+
+
 def analyze_face_emotion(frame_bytes: bytes, debug: bool = False) -> VisionResult:
     vision = VisionSystem()
     
     if not vision.is_ready:
-        return VisionResult(None, 0.0, False, "Vision models unavailable (check models/ directory)")
+        return VisionResult(
+            emotion=None,
+            confidence=0.0,
+            face_detected=False,
+            error="Vision models unavailable (check models/ directory)",
+            notes="모델을 불러오지 못했습니다. models/ 경로를 확인하세요.",
+        )
 
     frame_array = _load_image_to_array(io.BytesIO(frame_bytes))
     if frame_array is None or frame_array.size == 0:
-        return VisionResult(None, 0.0, False, "카메라 오류 발생. 다시 시도하세요.")
+        return VisionResult(
+            emotion=None,
+            confidence=0.0,
+            face_detected=False,
+            error="카메라 오류 발생. 다시 시도하세요.",
+            notes="이미지 데이터를 읽지 못했습니다.",
+        )
 
     try:
         # Convert to Grayscale for Haar Cascade
@@ -141,7 +192,13 @@ def analyze_face_emotion(frame_bytes: bytes, debug: bool = False) -> VisionResul
         # Detect Face
         face_rect = vision.detect_face(gray_frame)
         if face_rect is None:
-             return VisionResult(None, 0.0, False, "얼굴을 카메라 중앙에 맞춰주세요")
+             return VisionResult(
+                 emotion=None,
+                 confidence=0.0,
+                 face_detected=False,
+                 error="얼굴을 카메라 중앙에 맞춰주세요",
+                 notes="얼굴을 감지하지 못했습니다.",
+             )
         
         x, y, w, h = face_rect
         
@@ -149,16 +206,45 @@ def analyze_face_emotion(frame_bytes: bytes, debug: bool = False) -> VisionResul
         face_roi = gray_frame[y:y+h, x:x+w]
         
         # Predict Emotion
-        emotion, confidence = vision.predict_emotion(face_roi)
+        emotion, confidence, top_emotions = vision.predict_emotion(face_roi)
+        primary = top_emotions[0] if top_emotions else None
+        annotated_image = None
+        if primary:
+            label = f"{primary.label} ({int(primary.score * 100)}%)"
+            annotated_image = _annotate_frame(frame_array, face_rect, label)
         
         if emotion:
-             return VisionResult(emotion, confidence, True, None)
+             return VisionResult(
+                 emotion=emotion,
+                 confidence=confidence,
+                 face_detected=True,
+                 error=None,
+                 top_emotions=top_emotions,
+                 primary_emotion=primary,
+                 annotated_image=annotated_image,
+                 notes="가장 큰 얼굴 1개를 기준으로 감정을 추정했습니다.",
+             )
         else:
-             return VisionResult(None, 0.0, True, "감정 분석 실패")
+             return VisionResult(
+                 emotion=None,
+                 confidence=0.0,
+                 face_detected=True,
+                 error="감정 분석 실패",
+                 top_emotions=top_emotions,
+                 primary_emotion=primary,
+                 annotated_image=annotated_image,
+                 notes="감정을 추정하지 못했습니다.",
+             )
 
     except Exception as e:
         if debug:
             print(f"Analysis error: {e}")
-        return VisionResult(None, 0.0, False, "이미지 처리 오류. 다시 시도하세요.")
+        return VisionResult(
+            emotion=None,
+            confidence=0.0,
+            face_detected=False,
+            error="이미지 처리 오류. 다시 시도하세요.",
+            notes="처리 중 오류가 발생했습니다.",
+        )
     finally:
         cleanup_frames(frame_array)

@@ -24,7 +24,7 @@ from core.reasoning import (
     compute_mismatch_score,
     get_settings,
 )
-from core.vision import VisionResult, analyze_face_emotion
+from core.vision import EmotionScore, VisionResult, analyze_face_emotion
 from core.web_speech import generate_speech_button
 from utils.memory import cleanup_frames, ensure_history, reset_session_state
 from utils.validators import MAX_TEXT_LEN, contains_harmful_content, validate_user_text
@@ -102,15 +102,23 @@ def main() -> None:
             st.warning("부적절한 내용이 감지되었습니다. 다른 표현을 사용해주세요.")
             return
         if MOCK_MODE:
-             # Mock Vision
-             vision = VisionResult(
-                 emotion="happy", 
-                 confidence=0.98, 
-                 face_detected=True, 
-                 error=None
-             )
-             fake_bytes = b"mock_data"
-             frame_bytes = fake_bytes
+            # Mock Vision
+            mock_top = [
+                EmotionScore(label="happy", score=0.98),
+                EmotionScore(label="neutral", score=0.01),
+                EmotionScore(label="surprise", score=0.01),
+            ]
+            vision = VisionResult(
+                emotion="happy",
+                confidence=0.98,
+                face_detected=True,
+                error=None,
+                top_emotions=mock_top,
+                primary_emotion=mock_top[0],
+                notes="MOCK_MODE: 샘플 감정입니다.",
+            )
+            fake_bytes = b"mock_data"
+            frame_bytes = fake_bytes
         else:
             if not camera_input:
                 st.warning("스냅샷이 필요합니다. '카메라' 섹션에서 사진을 찍어주세요.")
@@ -146,6 +154,8 @@ def main() -> None:
         st.session_state.last_advice = advice
         st.session_state.last_emotion = vision.emotion
         st.session_state.last_confidence = vision.confidence
+        st.session_state.last_explain = vision.explain_dict()
+        st.session_state.last_annotated = vision.annotated_image
         st.session_state.mismatch_score = mismatch_score
 
         cleanup_frames(frame_bytes)
@@ -167,6 +177,19 @@ def main() -> None:
             st.markdown(f"**불일치**: {advice.emotion_mismatch}")
             st.progress(min(max(mismatch, 0.0), 1.0))
             st.caption("표정-말 불일치 추정 (0~1)")
+            if advice.notes:
+                st.caption(f"노트: {advice.notes}")
+            if advice.ask_back:
+                st.info(advice.ask_back)
+
+        explain = st.session_state.get("last_explain", {})
+        if explain:
+            st.caption("설명(상위 감정)")
+            st.json(explain)
+
+        annotated = st.session_state.get("last_annotated")
+        if annotated:
+            st.image(annotated, caption="감정 추정 박스(메모리 내 처리)", use_column_width=True)
 
         st.markdown(generate_speech_button(advice.coaching_advice), unsafe_allow_html=True)
 

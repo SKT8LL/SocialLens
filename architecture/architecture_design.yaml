@@ -1,0 +1,53 @@
+version: "1.0"
+project: Social-Lens
+description: "Real-time sarcasm detection and coaching system for neurodivergent users."
+
+modules:
+  1_vision:
+    name: "Vision Processor"
+    algorithm: "DeepFace / FER+ ONNX"
+    latency_target: "<150ms"
+    output: "Emotion categories (7-class)"
+    
+  2_audio:
+    name: "Prosody Extractor"
+    algorithm: "openSMILE 3.0"
+    latency_target: "<100ms"
+    input: "16kHz Mono"
+    
+  3_text:
+    name: "Text Processor"
+    algorithm: "Whisper-tiny"
+    language_support: ["KO", "EN"]
+    
+  4_fusion:
+    name: "Multimodal Fusion"
+    strategy: "Attention-based Late Fusion"
+    components: ["Vision", "Audio", "Text"]
+    
+  5_detection:
+    name: "Sarcasm Detector"
+    model: "ViT + CNN-LSTM + DistilBERT"
+    runtime: "ONNX Runtime"
+    
+  6_xai:
+    name: "Explainability Visualizer"
+    methods: ["SHAP", "Grad-CAM"]
+    output: "Interactive Dashboard"
+    
+  7_personalization:
+    name: "RAG Manager"
+    vector_db: "Chroma"
+    embeddings: "Sentence-Transformers"
+    
+  8_coaching:
+    name: "Coach Agent"
+    llm: "GPT-4o / Claude 3.5"
+    tone: "Warm, supportive"
+
+deployment:
+  targets:
+    - name: "Local/Mobile"
+      runtime: "ONNX"
+    - name: "Edge"
+      infrastructure: "SKT 5G MEC + SAPEON X220"

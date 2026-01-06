@@ -1,10 +1,24 @@
-
 import subprocess
 import time
 import sys
 import requests
+import pytest
+
+
+def _docker_available() -> bool:
+    try:
+        subprocess.run(["docker", "info"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        return True
+    except Exception:
+        return False
+
+
+if not _docker_available():
+    pytest.skip("Docker daemon not available", allow_module_level=True)
+
 
 def run_command(cmd, shell=False):
+
     print(f"Running: {cmd}")
     result = subprocess.run(cmd, shell=shell, text=True, capture_output=True)
     if result.returncode != 0:
@@ -64,7 +78,19 @@ def test_docker_e2e():
             print(logs.stderr)
             sys.exit(1)
             
-        print("[4/4] Verification Successful!")
+        print("[4/4] Running Playwright E2E Tests...")
+        # Run playwright tests against the docker container
+        pw_result = subprocess.run(
+            ["uv", "run", "pytest", "tests/test_playwright_e2e.py", "--base-url", "http://localhost:8502"],
+            text=True, capture_output=True
+        )
+        print(pw_result.stdout)
+        if pw_result.returncode != 0:
+            print("Playwright tests failed!")
+            print(pw_result.stderr)
+            sys.exit(1)
+
+        print("Verification Successful!")
         
     finally:
         # 4. Cleanup

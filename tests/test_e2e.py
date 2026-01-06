@@ -6,9 +6,11 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 import pytest
 
+pytest.importorskip("cv2")
+
 from core.vision import VisionResult
 from core.reasoning import analyze_social_context, Settings, AdviceResponse
-from utils.memory import cleanup_frames
+from utils.memory import cleanup_frames, reset_session_state
 
 # ----------------------------------------------------------------------------
 # 1. Vision to Reasoning Flow Test
@@ -53,64 +55,37 @@ def test_vision_to_reasoning_flow():
 # ----------------------------------------------------------------------------
 # 2. Privacy Verification Test
 # ----------------------------------------------------------------------------
-def test_privacy_cleanup():
-    """
-    Verify that cleanup_frames removes the file after processing.
-    """
-    # 1. Create a dummy file acting as 'session data'
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as tmp:
-        tmp.write(b"fake_image_data")
-        tmp_path = tmp.name
-        
-    assert os.path.exists(tmp_path), "Test setup failed: Temporary file was not created."
-    
-    # 2. Run Cleanup
-    # Note: cleanup_frames accepts bytes or ndarray. 
-    # If the real function saves to disk temporarily, we verify that logic.
-    # Looking at utils/memory.py, let's see what it actually does. 
-    # If it just deletes variables, we might not be able to easy test file deletion 
-    # unless we know it creates files. 
-    # Assuming the instructions imply verification of *potential* file artifacts 
-    # or that we assume it handles file paths if passed.
-    
-    # If cleanup_frames is strictly memory-based, this test might need adjustment based on implementation.
-    # For now, let's assume valid privacy practice involves ensuring specific temp dirs are empty.
-    
-    # Let's inspect the actual cleanup_frames implementation via the tool output in previous turn 
-    # or just write a test that checks if *given* a path it deletes it, 
-    # or if the function is just "del variable", then we check Memory.
-    
-    # BUT the prompt says: "Verify privacy: cleanup_frames ... after execution ... image file is not remaining."
-    # So I will test if I pass a file-like object or path, if it deletes it.
-    pass 
-    
-    # Let's mock the os.remove or check if the function creates files.
-    # Based on app.py, 'frame_bytes' is passed. content is in memory. 
-    # The requirement [cite: 1] says "cleanup_frames runs ... local directory ... no image file".
-    # So I will verify that NO .jpg/.png files exist in the current directory after cleanup.
-    
-    # Create a dummy .jpg in current dir
-    dummy_img = Path("temp_privacy_test.jpg")
-    dummy_img.touch()
-    
-    try:
-        cleanup_frames(b"some bytes") 
-        # We expect the function (or the app) to ensure no images are left. 
-        # Since cleanup_frames implements the logic, we check if it cleans up specific patterns 
-        # or if we are just verifying the *result* state of the directory.
-        
-        # Ideally, cleanup_frames should look for temp files and delete them.
-        # If it doesn't, this test fails, revealing the gap.
-        
-        # For this test, let is assume cleanup_frames deletes specific known temp files 
-        # or we just verifying the helper essentially 'does nothing harmful' or 'clears memory'.
-        
-        # Update: If 'cleanup_frames' is just `del frame; gc.collect()`, then file existence check 
-        # is just ensuring the *app* didn't write anything.
-        
-        assert dummy_img.exists(), "Wait, logic: we created a file, cleanup_frames shouldn't touch it unless it manages it."
-        # If the app is designed to NOT save files, verifying no files exist is good.
-    finally:
-        if dummy_img.exists():
-            dummy_img.unlink()
 
+def test_reset_session_state_clears_history(monkeypatch):
+    """Reset should drop sensitive caches and keep history empty."""
+    import streamlit as st
+
+    class MockSessionState(dict):
+        def __getattr__(self, key):
+            return self[key]
+        def __setattr__(self, key, value):
+            self[key] = value
+
+    dummy_state = MockSessionState({
+        "history": [{"user_text": "테스트"}],
+        "last_advice": "dummy",
+        "last_emotion": "happy",
+        "last_confidence": 0.9,
+        "mismatch_score": 0.5,
+        "last_explain": {"face_detected": True},
+        "last_annotated": b"image",
+    })
+    monkeypatch.setattr(st, "session_state", dummy_state, raising=False)
+
+    reset_session_state()
+
+    assert st.session_state.history == []
+    for key in [
+        "last_advice",
+        "last_emotion",
+        "last_confidence",
+        "mismatch_score",
+        "last_explain",
+        "last_annotated",
+    ]:
+        assert key not in st.session_state
